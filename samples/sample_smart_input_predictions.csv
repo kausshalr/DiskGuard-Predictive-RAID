@@ -1,0 +1,11 @@
+serial_number,date,attributes_missing,days_of_history,risk,risk_percent,risk_level,top_reasons,recommended_action,est_copy_hours
+ZL005JYY,2025-05-06,0,10,0.9999,100.0,Critical,Reported uncorrectable (7-day increase): +165; Reported uncorrectable (normalized) = 1; Read error rate (normalized) = 51,"Start proactive copy to hot spare now (~28 h), then replace this drive",27.8
+ZL004R4E,2025-05-07,0,10,0.9998,100.0,Critical,"Reported uncorrectable (7-day increase): +151; Reported uncorrectable (normalized) = 1; Pending sectors (7-day increase): +2,088","Start proactive copy to hot spare now (~28 h), then replace this drive",27.8
+ZHZ6525V,2025-05-04,0,10,0.9989,99.9,Critical,Reported uncorrectable (7-day increase): +73; Reported uncorrectable (normalized) = 1; Read error rate (normalized) = 61,"Start proactive copy to hot spare now (~28 h), then replace this drive",27.8
+ZHZ50M05,2025-05-08,0,10,0.8139,81.4,Warning,Reported uncorrectable (normalized) = 1; Pending sectors = 416; Reallocated sectors (7-day increase): +352,"Watch closely: check SMART daily, verify backups, keep a hot spare ready",27.8
+ZHZ2ABHB,2025-04-29,0,10,0.0802,8.0,Healthy,Minor signs: Reported uncorrectable (normalized) = 38; Reported uncorrectable (7-day increase): +21; Read error rate (normalized) = 67,No action needed,27.8
+ZL005DJS,2025-06-30,0,10,0.0001,0.0,Healthy,No warning signs,No action needed,27.8
+ZHZ3B8HC,2025-06-30,0,10,0.0,0.0,Healthy,No warning signs,No action needed,27.8
+ZHZ6082P,2025-06-30,0,10,0.0,0.0,Healthy,No warning signs,No action needed,27.8
+ZHZ62HLQ,2025-06-30,0,10,0.0,0.0,Healthy,No warning signs,No action needed,27.8
+ZL0051PH,2025-06-30,0,10,0.0,0.0,Healthy,No warning signs,No action needed,27.8

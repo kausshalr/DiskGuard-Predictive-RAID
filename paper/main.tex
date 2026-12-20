@@ -1,0 +1,313 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Predictive Hot-Spare Provisioning for RAID Arrays Using Gradient-Boosted Failure Prediction on SMART Telemetry}
+
+\author{\IEEEauthorblockN{Kausshal Ravikumaar}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering} \\
+\textit{R V College of Engineering}\\
+Bengaluru - 560059, India \\
+kausshalravik.cs23@rvce.edu.in}
+\and
+\IEEEauthorblockN{Dr. Vinay Hegde}
+\IEEEauthorblockA{\textit{Professor} \\
+\textit{Department of Computer Science and Engineering} \\
+\textit{R V College of Engineering}\\
+Bengaluru - 560059, India \\
+vinayvhegde@rvce.edu.in}
+}
+
+\maketitle
+
+\begin{abstract}
+When a disk in a parity-protected RAID group fails, the array is rebuilt onto a hot spare and stays unprotected for the whole rebuild. On a 12\,TB drive at a production-limited rate of 50\,MB/s, that exposure lasts close to 67 hours. This paper asks how much of that exposure can be removed if failing drives are identified early and copied to the spare while the array is still fully redundant. We train a failure predictor on six months of daily SMART snapshots from 19,145 Seagate ST12000NM0008 drives in the public Backblaze dataset (3.43 million drive-days, 242 failures). Each drive-day is described by 59 features, including one-day and seven-day growth of error counters. Under a strictly chronological split, LightGBM detected 66 of the 95 drives that failed in the held-out months (69.5\%) with a median warning of 4.5 days. It flagged 1.55\% of healthy drives per year, outperforming Logistic Regression and Random Forest on precision-recall AUC. We then feed the measured detection rate and the empirical lead-time distribution into a Monte Carlo reliability model of RAID-5 and RAID-6 groups. Proactive copying removes the degraded window entirely for 48\% of failures and cuts total degraded time by 54\%. Mean time to data loss rises by a factor of 2.2 for both RAID levels, and the gain grows with disk capacity and predictor recall.
+\end{abstract}
+
+\begin{IEEEkeywords}
+disk failure prediction, SMART, RAID, hot spare, gradient boosting, LightGBM, MTTDL, storage reliability, explainable AI
+\end{IEEEkeywords}
+
+\section{Introduction}
+Hard disk drives still hold most of the bytes stored in data centers, and they remain among the most frequently replaced components. Field studies of large fleets report annual replacement rates of 2--4\%, far above the 0.88\% implied by datasheet MTTF values~\cite{schroeder2007}. Storage arrays tolerate these failures with parity redundancy (RAID-5, RAID-6)~\cite{patterson1988,ism2012}. After a disk fails, the controller reconstructs its contents onto a hot spare by reading every surviving member. Until reconstruction finishes, the group has lost some or all of its redundancy. A second disk failure, or an unreadable sector on a surviving disk, can then cause data loss~\cite{elerath2009,bairavasundaram2007}.
+
+Capacity has grown much faster than rebuild bandwidth, so this exposure window keeps getting longer. A 12\,TB member rebuilt at 50\,MB/s under foreground load takes about 67 hours. In that time the array reads roughly 84\,TB from seven surviving disks.
+
+Every modern drive reports Self-Monitoring, Analysis and Reporting Technology (SMART) counters. Pinheiro \textit{et al.} showed that some counters, such as reallocated and pending sectors, correlate strongly with failure~\cite{pinheiro2007}. Since then, statistical and machine-learning predictors built on SMART data have reached useful detection rates at low false-alarm rates~\cite{zhu2013,li2014,botezatu2016,xu2016,lu2020}. The practical question is what such a predictor is worth to the storage system that consumes its alarms. A detection rate alone does not answer it, because the benefit depends on whether the warning arrives early enough for the protective action to finish~\cite{li2016}.
+
+This paper connects the two parts directly. Our contributions are:
+\begin{itemize}
+\item A failure predictor for a current-generation 12\,TB drive model, trained on 2025 Backblaze data~\cite{backblaze}. It uses a strictly chronological train/validation/test split and is evaluated at the drive level (detection rate, false-alarm rate, and lead time), not only on daily rows.
+\item A controlled comparison of Logistic Regression, Random Forest and LightGBM~\cite{ke2017} on identical features and splits, together with a feature ablation and SHAP-based explanations~\cite{lundberg2017}.
+\item A reliability model in which predicted failures trigger a disk-to-spare copy. The model uses the \emph{measured} lead-time distribution, so a warning that arrives too late leaves part of the copy unfinished and that part is rebuilt from parity.
+\item A quantification of the result on RAID-5 and RAID-6 in terms of degraded hours, mean time to data loss (MTTDL), and false-alarm cost, together with its sensitivity to disk capacity and predictor recall.
+\end{itemize}
+
+\section{Related Work}
+\textit{SMART-based prediction.} Hamerly and Elkan~\cite{hamerly2001} and Murray \textit{et al.}~\cite{murray2005} framed disk failure prediction as anomaly detection and multiple-instance learning on SMART data. The Google study~\cite{pinheiro2007} found strong correlations between several SMART parameters and failure, yet concluded that models built on SMART alone were unlikely to predict individual drive failures well. Zhu \textit{et al.}~\cite{zhu2013} reached high detection rates with neural networks and SVMs on 23,395 drives. Li \textit{et al.}~\cite{li2014} used classification and regression trees and added a regression-tree health-degree model, gaining stability and interpretability over neural baselines. Botezatu \textit{et al.}~\cite{botezatu2016} predicted disk replacements in production data centers from SMART measurements. Xu \textit{et al.}~\cite{xu2016} modelled SMART sequences with recurrent networks. Lu \textit{et al.}~\cite{lu2020} showed that adding performance and location signals sharpens prediction considerably. Mahdisoltani \textit{et al.}~\cite{mahdisoltani2017} predicted sector errors and used the predictions to speed up scrubbing.
+
+\textit{Evaluation practice.} Li \textit{et al.}~\cite{li2016} argued that row-level accuracy is a poor guide to practical value, and that a prediction is only useful if it leaves time to migrate data. We follow that view by reporting drive-level metrics and by passing lead times into the reliability model.
+
+\textit{RAID reliability.} Classical MTTDL expressions derive from Markov models with exponential failure and repair times~\cite{patterson1988}. Elerath and Pecht~\cite{elerath2009} showed that these assumptions can make MTTDL estimates markedly inaccurate, and they proposed a Monte Carlo model with field-derived distributions for failures, restoration, read errors and scrubbing. Greenan \textit{et al.}~\cite{greenan2010} cautioned against reading MTTDL as an absolute lifetime. We therefore use MTTDL only to \emph{compare} strategies under identical assumptions, and we also report degraded hours, which do not depend on the failure-time model.
+
+\section{Dataset and Problem Formulation}
+\subsection{Data}
+Backblaze publishes one SMART snapshot per operational drive per day~\cite{backblaze}. We downloaded Q1 and Q2 2025 and selected the drive model with the most failures among models with at least 5,000 deployed units. Table~\ref{tab:data} summarizes the selected population. Restricting the study to one model avoids mixing vendor-specific SMART semantics, which is a known source of error in cross-model studies~\cite{botezatu2016}.
+
+\begin{table}[t]
+\caption{Dataset summary (Seagate ST12000NM0008, 12\,TB)}
+\label{tab:data}
+\centering
+\begin{tabular}{lr}
+\toprule
+Observation window & 1 Jan -- 30 Jun 2025 \\
+Drives & 19,145 \\
+Drive-days (rows) & 3,432,697 \\
+Failures & 242 \\
+Annualized failure rate & 2.57\% \\
+Train / validation / test months & Jan--Mar / Apr / May--Jun \\
+Failing drives in test period & 95 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Label}
+Let $t_f(d)$ be the failure date of drive $d$. A drive-day $(d,t)$ is labelled positive if $0 \le t_f(d)-t < H$, with horizon $H=7$ days. Drives that do not fail inside the window contribute only negative rows. Positives make up about 0.045\% of rows (1,554 of 3.43 million), a class imbalance of roughly 2,200:1.
+
+\subsection{Features}
+For each drive-day we compute 59 features:
+\begin{itemize}
+\item 18 raw SMART counters that are not constant for this model, log-transformed with $\log(1+x)$ because values span from 0 to over $10^{11}$;
+\item 15 vendor-normalized SMART values;
+\item for the eight error-type counters (IDs 1, 5, 7, 187, 188, 197, 198, 199), the one-day increase, the seven-day increase, and the seven-day maximum (24 features);
+\item drive age in years (from power-on hours) and temperature.
+\end{itemize}
+The trend features follow the observation that SMART values tend to degrade steadily before failure~\cite{xu2016,li2014}. A disk whose reallocated-sector count is high but stable behaves differently from one whose count is climbing.
+
+\subsection{Chronological split and sampling}
+Models are trained on January--March. The alarm threshold is chosen on April. All results are reported on May--June, which no model sees during training or tuning. To keep training tractable we retain every positive row and a random 5\% of negative rows from the training months (86,035 rows, 677 positive), and we correct the remaining imbalance with class weights. Validation and test sets are used at full size.
+
+\section{Method}
+\subsection{Failure predictor}
+We compare three classifiers on identical inputs.
+\begin{itemize}
+\item \textit{Logistic Regression (LR):} median imputation, standardization, balanced class weights.
+\item \textit{Random Forest (RF)}~\cite{breiman2001}: 300 trees, minimum leaf size 3, balanced subsample weights.
+\item \textit{LightGBM}~\cite{ke2017}: gradient-boosted trees with 600 rounds, learning rate 0.03, 31 leaves, row and column subsampling of 0.8, L2 regularization of 1.0, and positive-class weight equal to the negative-to-positive ratio. LightGBM treats missing values natively, which matters for SMART attributes that some firmware revisions leave blank.
+\end{itemize}
+
+\subsection{Drive-level evaluation and threshold choice}
+An operator acts on drives, not on rows. For a threshold $\theta$, a failing drive counts as \emph{detected} if its score exceeds $\theta$ on any day within the 30 days before failure. The \emph{lead time} $L$ is the number of days between the first such alarm and the failure. A healthy drive that crosses $\theta$ at any time is a \emph{false alarm}, and the false-alarm rate is annualized over the period. For each model, $\theta$ is set on the validation month to the value that maximizes detection subject to at most 1\% false alarms per year. The same $\theta$ is then applied unchanged to the test months.
+
+\subsection{Explanation}
+For the LightGBM model we compute SHAP values with TreeSHAP~\cite{lundberg2017,lundberg2020}. The mean absolute SHAP value ranks features globally, and per-drive values give the reasons for an individual alarm. Operators need these reasons before they act on an alarm.
+
+\subsection{Predictive hot-spare provisioning}
+Fig.~\ref{fig:arch} shows the workflow. Daily SMART reports are scored. When a drive crosses $\theta$, its contents are copied block-for-block to the group's hot spare at rate $R_c$ while the array remains fully redundant. When the copy completes, the spare takes the suspect drive's place and the suspect drive is retired. A sequential disk-to-disk copy needs no parity computation and reads only one disk, so we take $R_c=120$\,MB/s against a parity rebuild rate of $R_r=50$\,MB/s under foreground load.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=0.32cm and 0.32cm, font=\footnotesize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=0.75cm, text width=1.95cm, fill=gray!8},
+  dec/.style={draw, diamond, aspect=2.2, align=center, inner sep=0.5pt, fill=gray!8},
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+\node[box] (smart) {Daily SMART\\snapshot};
+\node[box, right=of smart] (feat) {Feature\\engineering (59)};
+\node[box, right=of feat] (lgb) {LightGBM\\risk score};
+\node[dec, below=0.45cm of lgb] (thr) {$p \ge \theta$?};
+\node[box, left=0.55cm of thr] (copy) {Copy drive to\\hot spare ($R_c$)};
+\node[box, left=0.55cm of copy] (swap) {Swap in spare,\\retire drive};
+\node[box, below=0.45cm of thr, text width=2.4cm] (mon) {Keep monitoring;\\on failure: parity\\rebuild ($R_r$)};
+\node[box, below=0.45cm of copy, text width=1.95cm] (shap) {SHAP reasons\\to operator};
+\draw[arr] (smart) -- (feat);
+\draw[arr] (feat) -- (lgb);
+\draw[arr] (lgb) -- (thr);
+\draw[arr] (thr) -- node[above]{yes} (copy);
+\draw[arr] (copy) -- (swap);
+\draw[arr] (thr) -- node[right]{no} (mon);
+\draw[arr, dashed] (copy) -- (shap);
+\end{tikzpicture}
+\caption{Predictive hot-spare provisioning. A drive flagged by the predictor is copied to the spare while the RAID group is still fully redundant.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Reliability model}
+Consider a group of $n$ disks of capacity $C$ that tolerates $k$ concurrent failures, with per-disk hazard $\lambda=\mathrm{AFR}/8760$ per hour. The rebuild and copy times are $T_r=C/R_r$ and $T_c=C/R_c$. For each simulated failure event we draw whether it was predicted (with probability equal to the measured detection rate $D$) and, if so, a lead time $L$ from the empirical test-period distribution. The fraction of the disk that must still be reconstructed from parity is
+\begin{equation}
+f=\begin{cases}\min\!\left(1,\max\!\left(0,\,1-L/T_c\right)\right) & \text{if predicted},\\ 1 & \text{otherwise,}\end{cases}
+\end{equation}
+and the degraded window is $W=f\,T_r$. A predicted failure with $L\ge T_c$ therefore never degrades the array. For single parity ($k=1$), data loss occurs if another member fails during $W$ or if an unrecoverable read error (URE, rate $\beta$ per bit) occurs while reading the surviving disks:
+\begin{align}
+P_2 &= 1-e^{-(n-1)\lambda W}, \quad P_{u}=1-e^{-8\beta (n-1) C f},\\
+P_{\text{loss}}^{(k=1)} &= P_2 + (1-P_2)\,P_u .
+\end{align}
+For double parity ($k=2$), loss requires a second failure within $W$ and then, during the remaining doubly degraded time (on average $W/2$), a third failure or a URE:
+\begin{equation}
+P_{\text{loss}}^{(k=2)} = P_2\left[P_3 + (1-P_3)P_u'\right],
+\end{equation}
+with $P_3=1-e^{-(n-2)\lambda W/2}$ and $P_u'=1-e^{-4\beta(n-2)Cf}$. Averaging over $2\times10^5$ simulated events gives $\mathbb{E}[P_{\text{loss}}]$, and
+\begin{equation}
+\text{MTTDL} = \frac{1}{n\,\lambda\,\mathbb{E}[P_{\text{loss}}]} .
+\end{equation}
+Each false alarm costs one unnecessary disk copy, reported per 1,000 disk-years. We use RAID-5 (7+1) and RAID-6 (8+2) groups, $C=12$\,TB, the measured AFR of 2.57\%, and $\beta=10^{-15}$, the usual enterprise URE specification.
+
+\section{Results}
+\subsection{Predictor comparison}
+Table~\ref{tab:models} compares the three models on the test months. Fig.~\ref{fig:pr} shows the row-level precision-recall curves. LightGBM has the highest PR-AUC (0.248 against 0.213 for RF and 0.144 for LR), the highest row-level precision and F1, and the highest drive-level detection rate (66 of 95 failing drives). Its yearly false-alarm rate of 1.55\% is lower than RF's 1.68\%. LR produces the fewest false alarms but misses 39 failing drives. RF has the best ROC-AUC and a longer median warning (7 days). Under extreme imbalance, however, ROC-AUC is dominated by the very large healthy population and says little about alarm quality~\cite{li2016}. The margin between LightGBM and RF at the operating point is small, at one drive, so we do not claim that boosting is decisively superior. It offers the best balance of recall, precision and false alarms of the three.
+
+\begin{table}[t]
+\caption{Model comparison on the held-out test months (May--June 2025)}
+\label{tab:models}
+\centering
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{lccc}
+\toprule
+Metric & LR & RF & LightGBM \\
+\midrule
+PR-AUC (rows) & 0.144 & 0.213 & \textbf{0.248} \\
+ROC-AUC (rows) & 0.882 & \textbf{0.910} & 0.900 \\
+Precision (rows) & 0.247 & 0.252 & \textbf{0.279} \\
+Recall (rows) & 0.287 & \textbf{0.385} & 0.365 \\
+F1 (rows) & 0.266 & 0.304 & \textbf{0.316} \\
+\midrule
+Failing drives detected & 56/95 & 65/95 & \textbf{66/95} \\
+Detection rate & 58.9\% & 68.4\% & \textbf{69.5\%} \\
+False alarms / yr (healthy) & \textbf{0.92\%} & 1.68\% & 1.55\% \\
+Median lead time (days) & 4.0 & \textbf{7.0} & 4.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{figs/fig1_pr_curves.png}
+\caption{Row-level precision-recall curves on the test months.}
+\label{fig:pr}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{figs/fig2_detection_tradeoff.png}
+\caption{Drive-level detection against yearly false-alarm rate for LightGBM as the threshold varies. The dashed line marks the 1\% design target.}
+\label{fig:tradeoff}
+\end{figure}
+
+Fig.~\ref{fig:tradeoff} shows the operating trade-off. Raising the threshold's sensitivity increases detection to 76\% at 2.2\% false alarms per year and to 82\% at 5.2\%. An operator can therefore buy recall with spare-copy bandwidth.
+
+\subsection{Feature ablation}
+Table~\ref{tab:ablation} retrains LightGBM with the same split and threshold rule on smaller feature sets. Removing the 24 trend features lowers PR-AUC from 0.248 to 0.187, and detection at the operating point falls from 66 to 43 failing drives. Keeping only the 18 raw counters reduces detection further to 32 drives. The reduced models also raise fewer false alarms, because the same validation rule selects a more conservative threshold when the score separates the classes less well. At any comparable false-alarm rate, however, they detect far fewer failures. Most of the predictive signal therefore lies in how quickly error counters are changing rather than in their absolute level.
+
+\begin{table}[t]
+\caption{LightGBM feature ablation (test months)}
+\label{tab:ablation}
+\centering
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+Feature set & \# & PR-AUC & Detected & FA/yr & Lead (d) \\
+\midrule
+All features & 59 & \textbf{0.248} & \textbf{66/95} & 1.55\% & \textbf{4.5} \\
+No trend features & 35 & 0.187 & 43/95 & 0.76\% & 3.0 \\
+Raw counters only & 18 & 0.110 & 32/95 & 0.38\% & 3.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Lead time and explanation}
+Fig.~\ref{fig:lead} shows the distribution of warning lead times for the 66 detected drives. The median is 4.5 days and the mean 8.3 days. In 44\% of cases the first alarm comes a week or more ahead, but 21\% of detected drives are flagged only on the day of failure. Those late alarms give the copy no time to run, which is why the reliability model must use the full distribution rather than a single lead time.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{figs/fig3_lead_time.png}
+\caption{Days between the first alarm and failure for the 66 detected drives.}
+\label{fig:lead}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/fig4_shap_importance.png}
+\caption{Fifteen most influential features of the LightGBM model by mean absolute SHAP value.}
+\label{fig:shap}
+\end{figure}
+
+Fig.~\ref{fig:shap} ranks the features by mean absolute SHAP value. Three of the top seven describe error activity directly: the seven-day maximum of the seek error rate, the seven-day increase in reported uncorrectable errors (SMART 187), and command timeouts (SMART 188). This agrees with field studies that tie these counters to failure~\cite{pinheiro2007}. Workload and wear counters (total LBAs written and read, power-off retracts, head flying hours) also rank highly. For a single model deployed in one environment they mostly act as proxies for age and duty cycle, and we expect their weight to change across fleets. In the per-drive explanations produced by our tool, alarms are typically dominated by recent growth in uncorrectable or reallocated sectors, which is the information an operator needs before pulling a drive.
+
+\subsection{Effect on RAID reliability}
+Table~\ref{tab:raid} gives the reliability results at the measured operating point. At $R_c=120$\,MB/s a 12\,TB copy takes 27.8 hours, so every alarm raised two or more days in advance completes before failure. Combined with the 69.5\% detection rate, this means 48.4\% of all failures never degrade the array. Partial copies shorten the window for later alarms as well. The mean degraded time per failure falls from 66.7 to 30.8 hours, a 54\% reduction in degraded hours per 1,000 disk-years. MTTDL improves by $2.15\times$ for RAID-5 and $2.20\times$ for RAID-6. The price is about 16 unnecessary copies per 1,000 disk-years. With hot spares already provisioned, these copies consume background bandwidth but no extra hardware.
+
+\begin{table}[t]
+\caption{RAID reliability at the measured operating point (12\,TB disks)}
+\label{tab:raid}
+\centering
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{RAID-5 (7+1)} & \multicolumn{2}{c}{RAID-6 (8+2)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Metric & Reactive & Predictive & Reactive & Predictive \\
+\midrule
+Mean degraded h / failure & 66.7 & \textbf{30.8} & 66.7 & \textbf{30.8} \\
+Degraded h / 1000 disk-yr & 1715 & \textbf{792} & 1715 & \textbf{792} \\
+Failures never degraded & 0\% & \textbf{48.4\%} & 0\% & \textbf{48.4\%} \\
+$\mathbb{E}[P_{\text{loss}}]$ per failure & 0.490 & \textbf{0.227} & $6.2{\times}10^{-4}$ & $\mathbf{2.8{\times}10^{-4}}$ \\
+MTTDL (years) & 9.9 & \textbf{21.4} & 6,910 & \textbf{15,210} \\
+Extra copies / 1000 disk-yr & 0 & 15.5 & 0 & 15.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For RAID-5 with 12\,TB members, data-loss risk is dominated by UREs during reconstruction. Reading 84\,TB at $10^{-15}$ errors per bit gives a URE probability near 0.49 per rebuild. A URE often costs a few sectors rather than the whole array, so this figure should be read as the probability of \emph{some} data loss. Proactive copying helps precisely because a completed copy avoids the full-stripe read.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.66\textwidth]{figs/fig5_mttdl_vs_capacity.png}\hfill
+\includegraphics[width=0.32\textwidth]{figs/fig6_gain_vs_detection.png}
+\caption{Left: MTTDL against disk capacity for reactive and predictive provisioning (log scale). Right: MTTDL gain over reactive rebuild as a function of the fraction of failures predicted; the dotted line marks this work.}
+\label{fig:sens}
+\end{figure*}
+
+\subsection{Sensitivity}
+Fig.~\ref{fig:sens} (left) varies member capacity from 4 to 24\,TB with all rates fixed. Reactive MTTDL falls steeply because both $W$ and the reconstruction read grow linearly with $C$. Predictive provisioning keeps a factor of about 1.9--2.2 across the range. At 24\,TB the copy time reaches 2.3 days, so slightly fewer alarms arrive in time. Fig.~\ref{fig:sens} (right) varies detection while keeping the measured lead times. The gain is convex in detection: about $1.6\times$ at 50\%, $2.2\times$ at our 69.5\%, and up to $4.4\times$ (RAID-5) and $4.7\times$ (RAID-6) for a perfect detector with the same lead times. The ceiling stays well below infinity because day-of-failure alarms still leave a full rebuild. Earlier warnings are therefore worth as much as higher recall.
+
+\section{Discussion and Limitations}
+Several limitations should be kept in mind when reading these results. First, we study one drive model over six months, which gives 95 test failures. Confidence intervals on the detection rate are wide (roughly $\pm 9$ percentage points at 95\%), and the ranking of LightGBM and RF at the operating point is within that noise. Repeating the study on other models, such as the Toshiba MG07ACA14TA, which had a similar failure count in the same period, is the natural next step. Second, the reliability model assumes independent exponential failures, an always-available hot spare, and fixed rebuild and copy rates. Correlated failures and non-constant hazards, which field data show to be real~\cite{schroeder2007,elerath2009}, would make absolute MTTDL values smaller. We report MTTDL as a relative comparison under identical assumptions, as recommended in~\cite{greenan2010}. Third, lead time is measured at daily granularity, so alarms on the day of failure are counted as giving no warning. Finally, the predictor uses only SMART data. Adding performance and location signals has been shown to improve detection substantially~\cite{lu2020}, and our reliability model would turn any such gain directly into a larger MTTDL improvement through the curve in Fig.~\ref{fig:sens}.
+
+\section{Conclusion}
+We linked a SMART-based failure predictor to the RAID operation it is meant to protect. On 2025 Backblaze data for a 12\,TB drive model, a LightGBM predictor with trend features detected 69.5\% of failing drives a median of 4.5 days in advance at 1.55\% false alarms per year. Copying flagged drives to the hot spare before failure cut degraded time by 54\% and roughly doubled MTTDL for both RAID-5 and RAID-6, at a cost of about 16 extra copies per 1,000 disk-years. The analysis also shows that lead time matters as much as recall: a predictor is only as useful as the fraction of its warnings that arrive before the copy can finish. The code, trained model and an interactive dashboard are available from the authors.
+
+\begin{thebibliography}{00}
+\bibitem{schroeder2007} B. Schroeder and G. A. Gibson, ``Disk failures in the real world: What does an MTTF of 1,000,000 hours mean to you?'' in \textit{Proc. 5th USENIX Conf. File and Storage Technologies (FAST)}, San Jose, CA, USA, 2007, pp. 1--16.
+\bibitem{patterson1988} D. A. Patterson, G. Gibson, and R. H. Katz, ``A case for redundant arrays of inexpensive disks (RAID),'' in \textit{Proc. ACM SIGMOD Int. Conf. Management of Data}, Chicago, IL, USA, 1988, pp. 109--116.
+\bibitem{ism2012} EMC Education Services, \textit{Information Storage and Management: Storing, Managing, and Protecting Digital Information in Classic, Virtualized, and Cloud Environments}, 2nd ed. Indianapolis, IN, USA: Wiley, 2012.
+\bibitem{elerath2009} J. G. Elerath and M. Pecht, ``A highly accurate method for assessing reliability of redundant arrays of inexpensive disks (RAID),'' \textit{IEEE Trans. Comput.}, vol. 58, no. 3, pp. 289--299, Mar. 2009.
+\bibitem{bairavasundaram2007} L. N. Bairavasundaram, G. R. Goodson, S. Pasupathy, and J. Schindler, ``An analysis of latent sector errors in disk drives,'' in \textit{Proc. ACM SIGMETRICS Int. Conf. Measurement and Modeling of Computer Systems}, San Diego, CA, USA, 2007, pp. 289--300.
+\bibitem{pinheiro2007} E. Pinheiro, W.-D. Weber, and L. A. Barroso, ``Failure trends in a large disk drive population,'' in \textit{Proc. 5th USENIX Conf. File and Storage Technologies (FAST)}, San Jose, CA, USA, 2007, pp. 17--28.
+\bibitem{zhu2013} B. Zhu, G. Wang, X. Liu, D. Hu, S. Lin, and J. Ma, ``Proactive drive failure prediction for large scale storage systems,'' in \textit{Proc. IEEE 29th Symp. Mass Storage Systems and Technologies (MSST)}, Long Beach, CA, USA, 2013, pp. 1--5.
+\bibitem{li2014} J. Li, X. Ji, Y. Jia, B. Zhu, G. Wang, Z. Li, and X. Liu, ``Hard drive failure prediction using classification and regression trees,'' in \textit{Proc. 44th Annu. IEEE/IFIP Int. Conf. Dependable Systems and Networks (DSN)}, Atlanta, GA, USA, 2014, pp. 383--394.
+\bibitem{botezatu2016} M. M. Botezatu, I. Giurgiu, J. Bogojeska, and D. Wiesmann, ``Predicting disk replacement towards reliable data centers,'' in \textit{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, San Francisco, CA, USA, 2016, pp. 39--48.
+\bibitem{xu2016} C. Xu, G. Wang, X. Liu, D. Guo, and T.-Y. Liu, ``Health status assessment and failure prediction for hard drives with recurrent neural networks,'' \textit{IEEE Trans. Comput.}, vol. 65, no. 11, pp. 3502--3508, Nov. 2016.
+\bibitem{lu2020} S. Lu, B. Luo, T. Patel, Y. Yao, D. Tiwari, and W. Shi, ``Making disk failure predictions SMARTer!'' in \textit{Proc. 18th USENIX Conf. File and Storage Technologies (FAST)}, Santa Clara, CA, USA, 2020, pp. 151--167.
+\bibitem{li2016} J. Li, R. J. Stones, G. Wang, Z. Li, X. Liu, and K. Xiao, ``Being accurate is not enough: New metrics for disk failure prediction,'' in \textit{Proc. IEEE 35th Symp. Reliable Distributed Systems (SRDS)}, Budapest, Hungary, 2016, pp. 71--80.
+\bibitem{hamerly2001} G. Hamerly and C. Elkan, ``Bayesian approaches to failure prediction for disk drives,'' in \textit{Proc. 18th Int. Conf. Machine Learning (ICML)}, Williamstown, MA, USA, 2001, pp. 202--209.
+\bibitem{murray2005} J. F. Murray, G. F. Hughes, and K. Kreutz-Delgado, ``Machine learning methods for predicting failures in hard drives: A multiple-instance application,'' \textit{J. Mach. Learn. Res.}, vol. 6, pp. 783--816, 2005.
+\bibitem{mahdisoltani2017} F. Mahdisoltani, I. Stefanovici, and B. Schroeder, ``Proactive error prediction to improve storage system reliability,'' in \textit{Proc. USENIX Annu. Tech. Conf. (ATC)}, Santa Clara, CA, USA, 2017, pp. 391--402.
+\bibitem{greenan2010} K. M. Greenan, J. S. Plank, and J. J. Wylie, ``Mean time to meaningless: MTTDL, Markov models, and storage system reliability,'' in \textit{Proc. 2nd USENIX Workshop Hot Topics in Storage and File Systems (HotStorage)}, Boston, MA, USA, 2010.
+\bibitem{backblaze} Backblaze, Inc., ``Hard drive data and stats,'' 2025. [Online]. Available: https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data
+\bibitem{ke2017} G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye, and T.-Y. Liu, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \textit{Advances in Neural Information Processing Systems 30 (NIPS)}, Long Beach, CA, USA, 2017, pp. 3146--3154.
+\bibitem{breiman2001} L. Breiman, ``Random forests,'' \textit{Mach. Learn.}, vol. 45, no. 1, pp. 5--32, 2001.
+\bibitem{lundberg2017} S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \textit{Advances in Neural Information Processing Systems 30 (NIPS)}, Long Beach, CA, USA, 2017, pp. 4765--4774.
+\bibitem{lundberg2020} S. M. Lundberg, G. Erion, H. Chen, A. DeGrave, J. M. Prutkin, B. Nair, R. Katz, J. Himmelfarb, N. Bansal, and S.-I. Lee, ``From local explanations to global understanding with explainable AI for trees,'' \textit{Nature Mach. Intell.}, vol. 2, no. 1, pp. 56--67, 2020.
+\end{thebibliography}
+
+\end{document}

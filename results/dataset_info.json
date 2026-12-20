@@ -1,0 +1,10 @@
+{
+  "model": "ST12000NM0008",
+  "rows": 3432697,
+  "drives": 19145,
+  "failures": 242,
+  "first_day": "2025-01-01",
+  "last_day": "2025-06-30",
+  "capacity_TB": 12.0,
+  "file": "smart_ST12000NM0008_part*.parquet"
+}

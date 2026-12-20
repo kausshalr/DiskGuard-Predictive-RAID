@@ -1,0 +1,62 @@
+column,meaning,type
+smart_1_raw,Read error rate,SMART raw counter (log-scaled in model)
+smart_4_raw,Start/stop count,SMART raw counter (log-scaled in model)
+smart_5_raw,Reallocated sectors,SMART raw counter (log-scaled in model)
+smart_7_raw,Seek error rate,SMART raw counter (log-scaled in model)
+smart_9_raw,Power-on hours,SMART raw counter (log-scaled in model)
+smart_12_raw,Power cycles,SMART raw counter (log-scaled in model)
+smart_187_raw,Reported uncorrectable,SMART raw counter (log-scaled in model)
+smart_188_raw,Command timeout,SMART raw counter (log-scaled in model)
+smart_190_raw,Airflow temp,SMART raw counter (log-scaled in model)
+smart_192_raw,Power-off retracts,SMART raw counter (log-scaled in model)
+smart_193_raw,Load cycles,SMART raw counter (log-scaled in model)
+smart_194_raw,Temperature,SMART raw counter (log-scaled in model)
+smart_197_raw,Pending sectors,SMART raw counter (log-scaled in model)
+smart_198_raw,Offline uncorrectable,SMART raw counter (log-scaled in model)
+smart_199_raw,CRC errors,SMART raw counter (log-scaled in model)
+smart_240_raw,Head flying hours,SMART raw counter (log-scaled in model)
+smart_241_raw,Total LBAs written,SMART raw counter (log-scaled in model)
+smart_242_raw,Total LBAs read,SMART raw counter (log-scaled in model)
+smart_1_normalized,Read error rate (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_3_normalized,Spin-up time (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_4_normalized,Start/stop count (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_5_normalized,Reallocated sectors (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_7_normalized,Seek error rate (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_9_normalized,Power-on hours (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_12_normalized,Power cycles (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_187_normalized,Reported uncorrectable (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_188_normalized,Command timeout (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_190_normalized,Airflow temp (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_192_normalized,Power-off retracts (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_193_normalized,Load cycles (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_194_normalized,Temperature (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_197_normalized,Pending sectors (normalized),"SMART normalized health value (100 = new, lower = worse)"
+smart_198_normalized,Offline uncorrectable (normalized),"SMART normalized health value (100 = new, lower = worse)"
+d1_1,Read error rate (1-day increase),Engineered trend feature
+d7_1,Read error rate (7-day increase),Engineered trend feature
+max7_1,Read error rate (7-day max),Engineered trend feature
+d1_5,Reallocated sectors (1-day increase),Engineered trend feature
+d7_5,Reallocated sectors (7-day increase),Engineered trend feature
+max7_5,Reallocated sectors (7-day max),Engineered trend feature
+d1_7,Seek error rate (1-day increase),Engineered trend feature
+d7_7,Seek error rate (7-day increase),Engineered trend feature
+max7_7,Seek error rate (7-day max),Engineered trend feature
+d1_187,Reported uncorrectable (1-day increase),Engineered trend feature
+d7_187,Reported uncorrectable (7-day increase),Engineered trend feature
+max7_187,Reported uncorrectable (7-day max),Engineered trend feature
+d1_188,Command timeout (1-day increase),Engineered trend feature
+d7_188,Command timeout (7-day increase),Engineered trend feature
+max7_188,Command timeout (7-day max),Engineered trend feature
+d1_197,Pending sectors (1-day increase),Engineered trend feature
+d7_197,Pending sectors (7-day increase),Engineered trend feature
+max7_197,Pending sectors (7-day max),Engineered trend feature
+d1_198,Offline uncorrectable (1-day increase),Engineered trend feature
+d7_198,Offline uncorrectable (7-day increase),Engineered trend feature
+max7_198,Offline uncorrectable (7-day max),Engineered trend feature
+d1_199,CRC errors (1-day increase),Engineered trend feature
+d7_199,CRC errors (7-day increase),Engineered trend feature
+max7_199,CRC errors (7-day max),Engineered trend feature
+age_years,Drive age,Engineered feature
+temp_c,Temperature (C),Engineered feature
+label_fails_within_7_days,"Target: 1 if the drive failed within the next 7 days, else 0",Label
+days_to_failure,Days until this drive failed (blank = survived the 6 months),Info
